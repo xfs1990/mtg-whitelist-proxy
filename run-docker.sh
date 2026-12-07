@@ -71,71 +71,17 @@ require_docker() {
   return 1
 }
 
-setup_host_time() {
-  local host_timezone="${HOST_TIMEZONE:-Asia/Shanghai}"
-  local ntp_available
-
-  if ! command -v timedatectl >/dev/null 2>&1 ||
-    ! ntp_available="$(timedatectl show -p CanNTP --value 2>/dev/null)"; then
-    echo "无法通过 timedatectl 设置时区和 NTP，请检查宿主机的时间同步。" >&2
-    return
-  fi
-
-  if timedatectl set-timezone "$host_timezone"; then
-    echo "宿主机时区：$host_timezone"
-  else
-    echo "无法设置宿主机时区：$host_timezone" >&2
-  fi
-
-  if [ "$ntp_available" = "no" ] && command -v apt-get >/dev/null 2>&1; then
-    if ! apt_cmd -q -y --no-remove --no-install-recommends install systemd-timesyncd; then
-      echo "时间同步服务安装失败。容器仍会启动，请检查宿主机时钟。" >&2
-      return
-    fi
-  fi
-
-  if ! timedatectl set-ntp true; then
-    echo "无法启用 NTP。容器仍会启动，请检查宿主机时钟。" >&2
-    return
-  fi
-
-  for _ in $(seq 1 10); do
-    if [ "$(timedatectl show -p NTPSynchronized --value 2>/dev/null)" = "yes" ]; then
-      echo "宿主机时间已同步。"
-      return
-    fi
-    sleep 1
-  done
-  echo "NTP 已启用，尚未确认同步。若 Telegram 连接中，请检查 timedatectl status。" >&2
-}
-
-setup_host_bbr() {
-  local bbr_config="/etc/sysctl.d/90-mtg-whitelist-bbr.conf"
-
-  if ! command -v sysctl >/dev/null 2>&1 ||
-    ! sysctl -w net.ipv4.tcp_congestion_control=bbr >/dev/null; then
-    echo "宿主机无法启用 BBR，继续启动容器。" >&2
-    return
-  fi
-
-  if printf '%s\n' 'net.ipv4.tcp_congestion_control = bbr' > "$bbr_config"; then
-    echo "宿主机 BBR 已启用，新 TCP 连接生效，配置已保存。"
-  else
-    echo "BBR 已临时启用，无法写入 $bbr_config。" >&2
-  fi
-}
-
 setup_host() {
   if [ "${HOST_SETUP:-1}" = "0" ]; then
     return
   fi
-  if [ "$(uname -s)" != "Linux" ] || [ "$EUID" -ne 0 ]; then
-    echo "宿主机设置需要 Linux root 权限，继续启动容器。" >&2
-    return
-  fi
 
-  setup_host_time
-  setup_host_bbr
+  local repo_raw="${REPO_RAW:-https://raw.githubusercontent.com/xfs1990/mtg-whitelist-proxy/main}"
+  local host_script
+  if ! host_script="$(curl -fsSL --connect-timeout 10 --max-time 30 "${repo_raw}/scripts/setup-host.sh")" ||
+    ! bash -c "$host_script"; then
+    echo "宿主机设置脚本执行失败，继续启动容器。" >&2
+  fi
 }
 
 container_exists() {

@@ -458,6 +458,13 @@ if [ "$force_ipv4" = "1" ] && [ "$force_ipv6" = "1" ]; then
 fi
 install_packages
 
+if [ "${HOST_SETUP:-1}" != "0" ]; then
+  if ! host_script="$(curl_cmd -fsSL --connect-timeout 10 --max-time 30 "$(raw_url scripts/setup-host.sh)")" ||
+    ! bash -c "$host_script"; then
+    echo "宿主机设置脚本执行失败，继续安装 tiny。" >&2
+  fi
+fi
+
 domain="$(init_value DOMAIN "$domain" cloudflare.com)"
 secret_mode="$(init_value SECRET_MODE "$secret_mode" tls)"
 secret_mode="${secret_mode,,}"

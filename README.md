@@ -10,9 +10,7 @@
 curl -fsSL https://raw.githubusercontent.com/xfs1990/mtg-whitelist-proxy/main/run-docker.sh | bash
 ```
 
-脚本默认把宿主机时区设为 `Asia/Shanghai`，启用 NTP，并在内核支持时启用和保存 BBR。时区影响日志显示，NTP 负责校准 FakeTLS 握手用的时间。网卡沿用当前队列。Debian / Ubuntu 缺少时间同步服务时会尝试安装 `systemd-timesyncd`。
-
-在管道右侧加 `HOST_TIMEZONE=UTC bash` 可改用 UTC，加 `HOST_SETUP=0 bash` 可跳过时区、NTP 和 BBR，加 `AUTO_INSTALL_DOCKER=0 bash` 可关闭 Docker 自动安装。更新已有容器时用 `RECREATE=1 bash`，并保留原数据目录。
+在管道右侧加 `AUTO_INSTALL_DOCKER=0 bash` 可关闭 Docker 自动安装。更新已有容器时用 `RECREATE=1 bash`，并保留原数据目录。
 
 <details>
 <summary>手动 docker run</summary>
@@ -50,6 +48,14 @@ wget -qO- https://raw.githubusercontent.com/xfs1990/mtg-whitelist-proxy/main/boo
 ```
 
 IPv6-only VPS 可以直接用默认命令。官方下载不可用时，tiny 会尝试仓库的 `vendor-bin` 备用包。仍然失败时，可用 `MTG_FILE` 指定已上传的压缩包。
+
+## 宿主机设置
+
+Docker 和 tiny 一键脚本都默认设置 `Asia/Shanghai` 时区、启用 NTP，并在内核支持时启用和保存 BBR。脚本沿用网卡当前队列。时间不同步会导致 FakeTLS 握手失败。
+
+Debian / Ubuntu 缺少同步服务时会尝试安装 `systemd-timesyncd`。Alpine / OpenRC 会复用运行中的 NTP 服务，或启用 `chronyd`。脚本会提示同步结果，失败时继续部署。
+
+在管道右侧加 `HOST_TIMEZONE=UTC bash` 可覆盖时区，加 `HOST_SETUP=0 bash` 可跳过这三项设置。使用 Alpine bootstrap 时把示例中的 `bash` 换成 `sh`。
 
 ## NAT 或端口受限的 VPS
 
