@@ -1,346 +1,84 @@
 # mtg-whitelist-proxy
 
-基于 MTG 的 Telegram MTProto Proxy，带动态白名单页面。
+带动态 IP 白名单的 Telegram MTProto 代理。在手机上打开白名单地址，放行当前网络后，点「打开 Telegram」导入节点。
 
-手机打开安装输出里的 `IPv4-URL` 或 `IPv6-URL` 后，会自动放行当前 IP，并显示可点击的 Telegram 导入链接。
+## 方式一 · Docker 一键脚本
 
-项目只维护自己的 nftables 表 `inet mtproxy_guard`，不会清空系统防火墙。
-
-## 选择用法
-
-| 场景 | 推荐方式 |
-| --- | --- |
-| 正常 VPS，已经有 Docker | Docker 标准命令 |
-| 自己用，想一行启动并直接看到地址 | Docker 懒人脚本 |
-| 低配小鸡、内存很小、Docker 太重 | tiny 版 |
-| NAT 小鸡、只有面板端口转发 | tiny 版并手动指定端口 |
-
-默认会自动生成：
-
-- MTG 代理端口
-- 白名单页面端口
-- `/add/<token>` 密码
-- MTG secret
-- IPv4 / IPv6 出站模式
-
-只有 NAT 或端口受限机器需要手动指定端口。
-
-## 两种代理模式
-
-默认是伪装模式：
-
-```text
-SECRET_MODE=tls
-MTG v2 + FakeTLS
-使用 cloudflare.com 作为伪装域名
-```
-
-如果 VPS 到伪装域名、DoH、Cloudflare 链路不稳定，可以改用直连模式：
-
-```text
-SECRET_MODE=simple
-MTG v1 direct
-不使用 cloudflare.com
-不使用 DoH
-VPS 直接连接 Telegram
-```
-
-普通用户建议先用默认模式。遇到 `cannot dial to the fronting domain`、网页能打开但代理一直不通、或特殊 IPv6-only 网络时，再试直连模式。
-
-## Docker 标准命令
-
-适合正常 VPS。机器上需要已经安装 Docker。
-
-```bash
-docker pull ghcr.io/xfs1990/mtg-whitelist-proxy:latest
-
-docker run -d \
-  --name mtg-whitelist-proxy \
-  --restart unless-stopped \
-  --network host \
-  --cap-add NET_ADMIN \
-  -v /opt/mtg-whitelist-proxy/data:/data \
-  ghcr.io/xfs1990/mtg-whitelist-proxy:latest
-```
-
-Docker 会返回容器 ID。查看白名单地址：
-
-```bash
-docker logs mtg-whitelist-proxy --tail=100
-```
-
-日志里会显示：
-
-```text
-IPv4-URL: http://IPv4:端口/add/密码
-IPv6-URL: http://[IPv6]:端口/add/密码
-```
-
-然后用手机打开其中一个地址。
-
-Docker 直连模式：
-
-```bash
-docker run -d \
-  --pull=always \
-  --name mtg-whitelist-proxy \
-  --restart unless-stopped \
-  --network host \
-  --cap-add NET_ADMIN \
-  -v /opt/mtg-whitelist-proxy/data:/data \
-  -e SECRET_MODE=simple \
-  ghcr.io/xfs1990/mtg-whitelist-proxy:latest
-```
-
-## Docker 懒人脚本
-
-适合自己用：一行启动 Docker 容器，并直接打印白名单地址。
+在已安装 Docker 的 Linux VPS 上以 root 运行。终端会直接显示白名单地址。
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/xfs1990/mtg-whitelist-proxy/main/run-docker.sh | bash
 ```
 
-重建已有容器：
+脚本默认把宿主机时区设为 `Asia/Shanghai`，启用 NTP，并在内核支持时启用和保存 BBR。时区影响日志显示，NTP 负责校准 FakeTLS 握手用的时间。网卡沿用当前队列。Debian / Ubuntu 缺少时间同步服务时会尝试安装 `systemd-timesyncd`。
+
+在管道右侧加 `HOST_TIMEZONE=UTC bash` 可改用 UTC，加 `HOST_SETUP=0 bash` 可跳过宿主机设置。更新已有容器时用 `RECREATE=1 bash`，并保留原数据目录。
+
+<details>
+<summary>手动 docker run</summary>
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/xfs1990/mtg-whitelist-proxy/main/run-docker.sh | RECREATE=1 bash
-```
-
-Docker 懒人脚本直连模式：
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/xfs1990/mtg-whitelist-proxy/main/run-docker.sh | SECRET_MODE=simple RECREATE=1 bash
-```
-
-## tiny 版
-
-适合低配机器，不需要 Docker。IPv4-only、IPv6-only、双栈机器都会自动检测。
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/xfs1990/mtg-whitelist-proxy/main/install-tiny.sh | bash
-```
-
-tiny 直连模式：
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/xfs1990/mtg-whitelist-proxy/main/install-tiny.sh | SECRET_MODE=simple bash
-```
-
-脚本会下载 MTG 单文件，并用 systemd 或 OpenRC 启动：
-
-```text
-mtg-whitelist-proxy
-mtg-whitelist-server
-```
-
-Alpine 极简系统如果没有 `curl` / `bash`，用：
-
-```sh
-wget -qO- https://raw.githubusercontent.com/xfs1990/mtg-whitelist-proxy/main/bootstrap-tiny.sh | sh
-```
-
-## NAT 小鸡
-
-NAT 机器通常只有一段外部端口，服务无法自己猜到公网端口，所以必须手动指定。
-
-从服务商面板分配的端口里挑两个：
-
-```text
-PROXY_PORT = MTG 代理端口
-ADD_PORT   = 白名单页面端口
-```
-
-面板端口转发：
-
-```text
-YOUR_PUBLIC_IP:PROXY_PORT -> YOUR_PRIVATE_IP:PROXY_PORT
-YOUR_PUBLIC_IP:ADD_PORT   -> YOUR_PRIVATE_IP:ADD_PORT
-```
-
-安装：
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/xfs1990/mtg-whitelist-proxy/main/install-tiny.sh | PUBLIC_IPV4=YOUR_PUBLIC_IP PORT=PROXY_PORT ADD_PORT=ADD_PORT bash
-```
-
-Alpine 极简系统：
-
-```sh
-wget -qO- https://raw.githubusercontent.com/xfs1990/mtg-whitelist-proxy/main/bootstrap-tiny.sh | PUBLIC_IPV4=YOUR_PUBLIC_IP PORT=PROXY_PORT ADD_PORT=ADD_PORT sh
-```
-
-手机打开输出的 `IPv4-URL`，页面里的 Telegram 代理端口会是 `PROXY_PORT`。
-
-## 特殊网络
-
-如果是 IPv6-only 机器，可以先强制安装过程走 IPv6：
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/xfs1990/mtg-whitelist-proxy/main/install-tiny.sh | FORCE_IPV6=1 bash
-```
-
-如果安装脚本能下载，但 MTG 二进制下载失败，说明这台机器到 GitHub Release 不通。脚本会自动尝试从 `vendor-bin` 分支下载：
-
-```text
-https://raw.githubusercontent.com/xfs1990/mtg-whitelist-proxy/vendor-bin/vendor/mtg-版本-linux-架构.tar.gz
-```
-
-如果还不通，可以换一个可访问的下载地址：
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/xfs1990/mtg-whitelist-proxy/main/install-tiny.sh | MTG_URL='https://example.com/mtg-linux.tar.gz' bash
-```
-
-也可以先把 MTG 压缩包传到机器上，再离线安装：
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/xfs1990/mtg-whitelist-proxy/main/install-tiny.sh | MTG_FILE='/root/mtg-linux.tar.gz' bash
-```
-
-如果 Debian / Ubuntu 提示 apt 被其他进程占用，通常是系统后台更新还没结束。脚本默认会等待最多 120 秒，也可以自己调长：
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/xfs1990/mtg-whitelist-proxy/main/install-tiny.sh | APT_LOCK_TIMEOUT=300 bash
-```
-
-如果页面能打开，但日志里反复出现 `cannot dial to the fronting domain`，通常是 MTG 默认 DoH `1.1.1.1` 不通。新版会自动尝试 Cloudflare / Google 的 DoH IP，也可以手动指定：
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/xfs1990/mtg-whitelist-proxy/main/install-tiny.sh | MTG_DOH_IP=2001:4860:4860::8888 bash
-```
-
-如果这台 VPS 到伪装域名或 DoH 链路一直不稳定，可以切到前面提到的直连模式：
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/xfs1990/mtg-whitelist-proxy/main/install-tiny.sh | SECRET_MODE=simple bash
-```
-
-`simple` 模式会切到 MTG v1 direct 模式，不使用 `cloudflare.com` 和 DoH，只让 VPS 直接连接 Telegram。它适合作为特殊网络下的兜底方案；默认仍然推荐 `tls`。
-
-## 常用参数
-
-所有方式都支持这些环境变量。默认不用填，按需覆盖。
-
-| 参数 | 默认值 | 说明 |
-| --- | --- | --- |
-| `PORT` | 自动生成 | MTG 代理端口 |
-| `ADD_PORT` | 自动生成 | 白名单页面端口 |
-| `ADD_TOKEN` | 自动生成 | `/add/<token>` 密码 |
-| `SECRET` | 自动生成 | MTG secret |
-| `SECRET_MODE` | `tls` | `tls` 使用 MTG v2 伪装域名；`simple` 使用 MTG v1 direct 模式 |
-| `DOMAIN` | `cloudflare.com` | 生成 secret 的伪装域名 |
-| `MTG_DOH_IP` | 自动选择 | MTG 解析伪装域名时使用的 DoH IP |
-| `IP_MODE` | `auto` | 出站 IP 策略 |
-| `WHITELIST_MODE` | `SUBNET` | 白名单模式 |
-| `PUBLIC_IPV4` | 自动识别 | 手动指定公网 IPv4 |
-| `PUBLIC_IPV6` | 自动识别 | 手动指定公网 IPv6 |
-| `PUBLIC_HOST` | 空 | 强制 Telegram 链接使用指定域名或 IP |
-| `MTG_URL` | 官方 GitHub Release | tiny 版自定义 MTG 下载地址 |
-| `MTG_VENDOR_URL` | `vendor-bin` raw 地址 | tiny 版自定义备用 MTG 下载地址 |
-| `MTG_FILE` | 空 | tiny 版使用本地 MTG 压缩包 |
-| `VENDOR_RAW` | 本仓库 `vendor-bin` 分支 | tiny 版备用 raw 分支地址 |
-| `FORCE_IPV4` | `0` | tiny 版强制 apt/curl 走 IPv4 |
-| `FORCE_IPV6` | `0` | tiny 版强制 apt/curl 走 IPv6 |
-| `APT_LOCK_TIMEOUT` | `120` | tiny 版等待 apt 锁的秒数 |
-
-固定密码和端口示例：
-
-```bash
-docker run -d \
+docker run -d --pull=always \
   --name mtg-whitelist-proxy \
   --restart unless-stopped \
   --network host \
   --cap-add NET_ADMIN \
   -v /opt/mtg-whitelist-proxy/data:/data \
-  -e ADD_TOKEN='your-password' \
-  -e PORT=18188 \
-  -e ADD_PORT=8080 \
   ghcr.io/xfs1990/mtg-whitelist-proxy:latest
-```
 
-## IP_MODE
-
-```text
-auto         启动时自动检测 IPv4/IPv6
-prefer-ipv4 优先 IPv4
-prefer-ipv6 优先 IPv6
-only-ipv4   只走 IPv4
-only-ipv6   只走 IPv6
-```
-
-`auto` 只在启动时检测一次，不会运行中频繁切换。
-
-## 白名单模式
-
-```text
-OFF     不限制来源 IP
-IP      IPv4 /32，IPv6 /128
-SUBNET  IPv4 /32，IPv6 /64
-```
-
-手机网络建议用默认的 `SUBNET`，因为移动网络 IPv6 地址经常变化。
-
-如果页面能打开，但 Telegram 连不上，常见原因是浏览器加白的 IP 和 Telegram 实际连接的 IP 不一致。先关闭手机上的 VPN、代理、iCloud Private Relay，再重新打开白名单地址。
-
-## 查看状态
-
-Docker：
-
-```bash
-docker ps
 docker logs mtg-whitelist-proxy --tail=100
-nft list table inet mtproxy_guard
 ```
 
-tiny systemd：
+从日志获取 `IPv4-URL` 或 `IPv6-URL`。
+
+</details>
+
+## 方式二 · tiny
+
+适合低配机器。用 root 在 Debian、Ubuntu 或 Alpine 上运行，安装完成后直接打印白名单地址。
 
 ```bash
-systemctl status mtg-whitelist-proxy mtg-whitelist-server
-journalctl -u mtg-whitelist-proxy -u mtg-whitelist-server -f
-nft list table inet mtproxy_guard
+curl -fsSL https://raw.githubusercontent.com/xfs1990/mtg-whitelist-proxy/main/install-tiny.sh | bash
 ```
 
-tiny Alpine / OpenRC：
+Alpine 极简系统只有 `wget` 时，用下面这条。
 
 ```sh
-rc-service mtg-whitelist-proxy status
-rc-service mtg-whitelist-server status
-tail -f /var/log/mtg-whitelist-proxy.log /var/log/mtg-whitelist-server.log
-nft list table inet mtproxy_guard
+wget -qO- https://raw.githubusercontent.com/xfs1990/mtg-whitelist-proxy/main/bootstrap-tiny.sh | sh
 ```
 
-## 卸载
+IPv6-only VPS 可以直接用默认命令。官方下载不可用时，tiny 会尝试仓库的 `vendor-bin` 备用包。仍然失败时，可用 `MTG_FILE` 指定已上传的压缩包。
 
-Docker：
+## NAT 或端口受限的 VPS
+
+从服务商分配的范围内选两个 **不同** 的 TCP 端口。面板上分别转发到 VPS 的同号端口。将下面的三个占位值换成面板提供的公网 IPv4 和端口。
 
 ```bash
-docker rm -f mtg-whitelist-proxy
-nft delete table inet mtproxy_guard
+curl -fsSL https://raw.githubusercontent.com/xfs1990/mtg-whitelist-proxy/main/install-tiny.sh |
+  PUBLIC_IPV4=你的公网IPv4 PORT=代理端口 ADD_PORT=白名单网页端口 bash
 ```
 
-tiny systemd：
+Docker 也可用相同参数，在镜像名之前分别加 `-e PUBLIC_IPV4=… -e PORT=… -e ADD_PORT=…`。
 
-```bash
-systemctl disable --now mtg-whitelist-proxy mtg-whitelist-server
-nft delete table inet mtproxy_guard
-```
+## 常用选项
 
-tiny Alpine / OpenRC：
+`docker run` 用 `-e 参数=值`，一键脚本和 tiny 则在管道右侧用 `参数=值 bash`。第一次启动默认生成并保存端口、白名单令牌和代理密钥。
 
-```sh
-rc-service mtg-whitelist-proxy stop
-rc-service mtg-whitelist-server stop
-rc-update del mtg-whitelist-proxy default
-rc-update del mtg-whitelist-server default
-nft delete table inet mtproxy_guard
-```
+| 参数 | 默认 | 用途 |
+| --- | --- | --- |
+| `PORT` / `ADD_PORT` | 自动分配 | Telegram 代理端口 / 白名单网页端口 |
+| `PUBLIC_IPV4` / `PUBLIC_IPV6` | 自动识别 | 覆盖白名单地址显示的公网 IP |
+| `PUBLIC_HOST` | 页面访问地址 | 覆盖 Telegram 导入链接的服务器地址 |
+| `ADD_TOKEN` / `SECRET` | 随机生成 | 白名单访问令牌 / 代理密钥 |
+| `SECRET_MODE` | `tls` | MTG v2 FakeTLS。设为 `simple` 切到 MTG v1 直连，切换后重新导入节点 |
+| `DOMAIN` / `MTG_DOH_IP` | `cloudflare.com` / 自动选择 | FakeTLS 域名 / DoH 地址 |
+| `IP_MODE` | `auto` | 启动时探测 Telegram 出站。可选 `prefer-ipv4`、`prefer-ipv6`、`only-ipv4`、`only-ipv6` |
+| `WHITELIST_MODE` | `SUBNET` | 默认 IPv4 /32、IPv6 /64。设为 `IP` 仅允许单个地址，设为 `OFF` 关闭 IP 限制 |
 
-## 镜像发布
+## 连不上时
 
-每次 push 到 `main`，GitHub Actions 会自动构建并发布：
+- **白名单页打不开**：先检查云防火墙或 NAT 是否放行 `ADD_PORT`，再在 VPS 上访问 `http://127.0.0.1:白名单网页端口/healthz`。返回 `ok` 代表本机白名单 HTTP 服务可用。
+- **加白成功，Telegram 连不上**：FakeTLS 模式先用 `timedatectl status` 确认 VPS 时间已同步。再检查 `PORT` 是否也已放行。用手机预期连接 Telegram 的同一网络打开白名单页。默认从 IPv4 页面导入 IPv4 节点，从 IPv6 页面导入 IPv6 节点。浏览器代理或 iCloud 私密转送可能改变加白时的来源地址。
+- **看日志**：Docker 用 `docker logs mtg-whitelist-proxy --tail=100`。tiny 在 systemd 上用 `journalctl -u mtg-whitelist-proxy -u mtg-whitelist-server -n 100`，Alpine 上看 `/var/log/mtg-whitelist-proxy.log` 和 `/var/log/mtg-whitelist-server.log`。
 
-```text
-ghcr.io/xfs1990/mtg-whitelist-proxy:latest
-```
-
-如果要让任意 VPS 免登录拉取镜像，需要在 GitHub Packages 中把 package visibility 设为 `Public`。
+项目使用独立的 nftables 表 `inet mtproxy_guard`。白名单保存在数据目录里的 `whitelist.json`。白名单 URL 含访问令牌，拿到链接的人可以自行加白并取得代理导入链接，请私下保存和分享。
