@@ -4,7 +4,7 @@
 
 ## 方式一 · Docker 一键脚本
 
-在已安装 Docker 的 Linux VPS 上以 root 运行。终端会直接显示白名单地址。
+在 Linux VPS 上以 root 运行。Debian / Ubuntu（systemd）缺少 Docker 时，脚本会用系统软件源安装 `docker.io`。镜像启动后，终端会直接显示白名单地址。
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/xfs1990/mtg-whitelist-proxy/main/run-docker.sh | bash
@@ -12,7 +12,7 @@ curl -fsSL https://raw.githubusercontent.com/xfs1990/mtg-whitelist-proxy/main/ru
 
 脚本默认把宿主机时区设为 `Asia/Shanghai`，启用 NTP，并在内核支持时启用和保存 BBR。时区影响日志显示，NTP 负责校准 FakeTLS 握手用的时间。网卡沿用当前队列。Debian / Ubuntu 缺少时间同步服务时会尝试安装 `systemd-timesyncd`。
 
-在管道右侧加 `HOST_TIMEZONE=UTC bash` 可改用 UTC，加 `HOST_SETUP=0 bash` 可跳过宿主机设置。更新已有容器时用 `RECREATE=1 bash`，并保留原数据目录。
+在管道右侧加 `HOST_TIMEZONE=UTC bash` 可改用 UTC，加 `HOST_SETUP=0 bash` 可跳过时区、NTP 和 BBR，加 `AUTO_INSTALL_DOCKER=0 bash` 可关闭 Docker 自动安装。更新已有容器时用 `RECREATE=1 bash`，并保留原数据目录。
 
 <details>
 <summary>手动 docker run</summary>
@@ -32,6 +32,8 @@ docker logs mtg-whitelist-proxy --tail=100
 从日志获取 `IPv4-URL` 或 `IPv6-URL`。
 
 </details>
+
+同一台 VPS 从 tiny 切换到 Docker 前，先停掉 tiny 的代理和白名单服务。两种方式默认使用同一张防火墙表。
 
 ## 方式二 · tiny
 

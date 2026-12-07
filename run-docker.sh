@@ -9,11 +9,66 @@ replace="${RECREATE:-0}"
 public_ipv4="${PUBLIC_IPV4:-}"
 public_ipv6="${PUBLIC_IPV6:-}"
 
+apt_cmd() {
+  DEBIAN_FRONTEND=noninteractive apt-get \
+    -o DPkg::Lock::Timeout=30 -o Acquire::Retries=0 \
+    -o Acquire::http::Timeout=10 -o Acquire::https::Timeout=10 "$@"
+}
+
+install_docker() {
+  local os_id
+  if [ "${AUTO_INSTALL_DOCKER:-1}" = "0" ]; then
+    echo "未找到 Docker，且已关闭自动安装。" >&2
+    return 1
+  fi
+
+  os_id="$(. /etc/os-release && printf '%s' "${ID:-}")"
+  case "$os_id" in
+    debian|ubuntu) ;;
+    *)
+      echo "Docker 自动安装支持 Debian 和 Ubuntu。其他系统可先安装 Docker，低配机可用 tiny 版。" >&2
+      return 1
+      ;;
+  esac
+  if [ "$EUID" -ne 0 ]; then
+    echo "未找到 Docker。请以 root 运行一键脚本以自动安装。" >&2
+    return 1
+  fi
+  if ! command -v systemctl >/dev/null 2>&1 || [ ! -d /run/systemd/system ]; then
+    echo "Docker 自动安装需要运行 systemd 的 VPS。" >&2
+    return 1
+  fi
+
+  echo "未找到 Docker，正在从系统软件源安装 docker.io。"
+  # On Debian releases with a separate CLI package, docker.io recommends docker-cli.
+  if ! apt_cmd -y --no-remove --install-recommends install docker.io; then
+    echo "正在刷新 apt 索引并重试 Docker 安装。"
+    if ! apt_cmd update || ! apt_cmd -y --no-remove --install-recommends install docker.io; then
+      echo "Docker 安装失败，请检查上方的 apt 错误。" >&2
+      return 1
+    fi
+  fi
+
+  systemctl enable --now docker
+}
+
 require_docker() {
   if ! command -v docker >/dev/null 2>&1; then
-    echo "未找到 Docker。Docker 版需要先安装 Docker；低配机器可以改用 tiny 版 install-tiny.sh。" >&2
-    exit 1
+    install_docker
   fi
+  if docker info >/dev/null 2>&1; then
+    return
+  fi
+
+  if [ "$EUID" -eq 0 ] && command -v systemctl >/dev/null 2>&1; then
+    echo "Docker 服务不可用，尝试启动。"
+    if systemctl start docker && docker info >/dev/null 2>&1; then
+      return
+    fi
+  fi
+
+  echo "无法连接 Docker 服务，请检查 docker info 的报错。" >&2
+  return 1
 }
 
 setup_host_time() {
@@ -33,9 +88,7 @@ setup_host_time() {
   fi
 
   if [ "$ntp_available" = "no" ] && command -v apt-get >/dev/null 2>&1; then
-    if ! DEBIAN_FRONTEND=noninteractive apt-get -q -y --no-remove --no-install-recommends \
-      -o DPkg::Lock::Timeout=15 -o Acquire::Retries=0 -o Acquire::http::Timeout=10 \
-      install systemd-timesyncd; then
+    if ! apt_cmd -q -y --no-remove --no-install-recommends install systemd-timesyncd; then
       echo "时间同步服务安装失败。容器仍会启动，请检查宿主机时钟。" >&2
       return
     fi
